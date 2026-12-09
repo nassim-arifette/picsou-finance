@@ -161,7 +161,7 @@ BoursoPanel (Sync tab + Add-account modal)
                                         clients.boursobank.com + BRS_CONFIG.API_URL
 ```
 
-**No browser.** BoursoBank's one anti-bot token, `__brs_mit`, is handed out by
+**Default transport.** BoursoBank's one anti-bot token, `__brs_mit`, is handed out by
 the server inside the page body and echoed back as a cookie — there is nothing
 to execute. That keeps this sidecar a tenth the size of the Playwright ones.
 
@@ -177,7 +177,7 @@ to execute. That keeps this sidecar a tenth the size of the Playwright ones.
 5. `GET /` — `href="/se-deconnecter"` means signed in, `/securisation` means a
    second factor.
 
-#### The second factor is app-push only
+#### Mobile approval in the default connector
 
 The home page may look signed in while the account list redirects to
 `/securisation`. During login both sidecars check the account list and start
@@ -197,6 +197,39 @@ error telling the user to switch to app validation — rather than as a
 wrong-password accusation. Only the app path is proven upstream, and a
 half-working OTP path that silently burns login attempts is worse than a clear
 refusal.
+
+#### Proximity verification on a local computer
+
+When the mobile app asks the account holder to scan a proximity QR code, the
+bank must show the matching challenge in the browser that started the sign-in.
+The optional local companion opens a fresh, visible browser on the official
+BoursoBank site. The account holder signs in there, scans the bank's code with
+the mobile app, and waits for the account dashboard to appear.
+
+1. Run the Picsou backend and the companion on the same personal computer.
+   Set `BOURSO_LOCAL_BROWSER=true` and `BOURSO_LOCAL_BROWSER_URL=http://127.0.0.1:57154`
+   for the backend. Give both processes the same private `BOURSO_LOCAL_BROWSER_KEY`,
+   generated specifically for the companion.
+   The standard connector continues to use its own `BOURSO_AUTH_URL`.
+2. In a Python environment with the pins in `services/base/requirements.txt`
+   and `services/base/requirements-chromium.txt`, set `PYTHONPATH` to the
+   absolute path of `services/base`. From the repository root, start
+   `python services/bourso-auth/local_browser.py --channel chrome` in a local
+   terminal. Use `--channel msedge` for an installed Microsoft Edge browser.
+3. Finish the sign-in on BoursoBank's site. Confirm in the companion terminal
+   once you see your accounts. Enter the companion's one-time pairing code
+   in the BoursoBank panel in Picsou. This code authorizes the signed-in Picsou
+   member to import the accounts visible in that browser.
+4. Keep the companion and its bank window open for subsequent syncs. To
+   replace an expired or lost pairing code, press Enter in the companion again.
+   This also revokes the previous pairing. After closing the window, restart
+   the companion and pair again.
+
+The browser handles the bank credentials and renders the proximity challenge.
+The backend receives a local session reference and feeds the imported data
+through its usual account matching and portfolio reconciliation. A remote
+web server cannot complete a QR challenge on the user's computer with this
+local mode. Regular mobile approvals still use the standard connector.
 
 ### The virtual keyboard
 
