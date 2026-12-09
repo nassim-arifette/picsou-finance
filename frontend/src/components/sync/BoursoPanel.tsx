@@ -21,12 +21,14 @@ import {
   useProviderInitiate,
   useProviderStatus,
   useProviderSync,
+  useBoursoBrowserPairAvailability,
+  usePairBoursoBrowser,
 } from "@/features/sync/hooks"
 import { useConnectorError } from "@/features/sync/use-connector-error"
 import { extractTypedErrorCode } from "@/lib/connector-report"
 import { extractErrorMessage, getErrorCode, getErrorStatus } from "@/lib/errors"
 import { formatDate } from "@/lib/utils"
-import type { BoursoErrorCode } from "@/types/api"
+import type { BoursoErrorCode, BoursoSessionStatus } from "@/types/api"
 
 /**
  * There is no OTP state: BoursoBank's app validation is the only second factor
@@ -34,7 +36,7 @@ import type { BoursoErrorCode } from "@/types/api"
  * user approves the push on their phone. An SMS or e-mail prompt comes back as
  * `MFA_TYPE_UNSUPPORTED` instead of a form we cannot honour.
  */
-type AuthState = "IDLE" | "AWAITING_APP" | "ERROR"
+type AuthState = "IDLE" | "AWAITING_APP" | "BROWSER_PAIR" | "ERROR"
 
 interface BoursoPanelProps {
   onConnected?: () => void
@@ -44,6 +46,8 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
   const [authState, setAuthState] = useState<AuthState>("IDLE")
   const [customerId, setCustomerId] = useState("")
   const [password, setPassword] = useState("")
+  const [pairingCode, setPairingCode] = useState("")
+  const [pairFailed, setPairFailed] = useState(false)
   const { error, errorCode, setError } = useConnectorError()
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   const notifyConnectedOnSuccess = useRef(false)
@@ -53,6 +57,10 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
   const complete = useProviderComplete("bourso")
   const sync = useProviderSync("bourso")
   const logout = useProviderClear("bourso")
+  const browserPair = useBoursoBrowserPairAvailability()
+  const pair = usePairBoursoBrowser()
+  const canPair = browserPair.data?.available === true
+  const canSubmitPair = canPair && /^[0-9A-F]{20}$/.test(pairingCode) && !pair.isPending
   const { mutate: completeMutate } = complete
 
   const messageForCode = (value: BoursoErrorCode | string | null | undefined) => {
@@ -97,23 +105,21 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
     setAuthState("IDLE")
   }
 
+  const finishLogin = (result: BoursoSessionStatus) => {
+    notifyConnectedOnSuccess.current = result.syncStatus !== "SUCCESS"
+    resetAuth()
+    setCustomerId("")
+    setPassword("")
+    if (result.syncStatus === "SUCCESS") onConnected?.()
+    else void status.refetch()
+  }
+
   const awaitAppValidation = (id: string) => {
     setError(null)
     completeMutate(
       { processId: id },
       {
-        onSuccess: (result) => {
-          notifyConnectedOnSuccess.current = true
-          resetAuth()
-          setCustomerId("")
-          setPassword("")
-          if (result.syncStatus === "SUCCESS") {
-            notifyConnectedOnSuccess.current = false
-            onConnected?.()
-          } else {
-            void status.refetch()
-          }
-        },
+        onSuccess: finishLogin,
         onError: (value) => {
           setError(formatError(value), extractTypedErrorCode(value))
           setAuthState("ERROR")
@@ -152,7 +158,7 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
     if (syncStatus !== "SUCCESS" || !notifyConnectedOnSuccess.current) return
     notifyConnectedOnSuccess.current = false
     onConnected?.()
-  }, [onConnected, syncStatus])
+  }, [onConnected, syncStatus, status.data?.lastSyncCompletedAt])
 
   if (status.isLoading)
     return (
@@ -245,7 +251,7 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
         </Card>
       )}
 
-      {connected && (
+      {connected && authState !== "BROWSER_PAIR" && (
         <div className="flex flex-wrap gap-3">
           <Button
             onClick={() => {
@@ -300,6 +306,52 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
           })
         }}
       />
+
+      {(authState === "BROWSER_PAIR" || (canPair && authState !== "AWAITING_APP")) && (
+        authState === "BROWSER_PAIR" ? (
+          <form onSubmit={(event) => {
+            event.preventDefault()
+            if (!canSubmitPair) return
+            setPairFailed(false)
+            setPairingCode("")
+            pair.mutate(pairingCode, {
+              onSuccess: finishLogin,
+              onError: () => setPairFailed(true),
+              onSettled: () => pair.reset(),
+            })
+          }}>
+            <Card size="sm">
+              <CardContent className="space-y-4">
+                <p className="text-sm">{t("sync.bourso.browserPair.instructions")}</p>
+                <div className="space-y-2">
+                  <Label htmlFor="bourso-pair-code">{t("sync.bourso.browserPair.code")}</Label>
+                  <Input id="bourso-pair-code" type="text" autoComplete="off" spellCheck={false}
+                    autoCapitalize="characters" value={pairingCode} disabled={pair.isPending}
+                    onChange={(event) => setPairingCode(event.target.value.trim().toUpperCase())} required />
+                  {(pairFailed || !canPair) && <p role="alert" className="text-sm text-destructive">{t("sync.bourso.browserPair.error")}</p>}
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <Button type="submit" disabled={!canSubmitPair}>
+                    {t("sync.bourso.browserPair.submit")}
+                  </Button>
+                  <Button type="button" variant="outline" disabled={pair.isPending} onClick={() => {
+                    setPairingCode("")
+                    resetAuth()
+                  }}>{t("common.cancel")}</Button>
+                </div>
+              </CardContent>
+            </Card>
+          </form>
+        ) : (
+          <Button type="button" variant="outline" disabled={requestingSync || initiate.isPending || logout.isPending}
+            onClick={() => {
+              setPassword("")
+              setError(null)
+              setPairFailed(false)
+              setAuthState("BROWSER_PAIR")
+            }}>{t("sync.bourso.browserPair.open")}</Button>
+        )
+      )}
 
       {!connected && authState === "IDLE" && (
         <form
@@ -396,6 +448,7 @@ export function BoursoPanel({ onConnected }: BoursoPanelProps = {}) {
               <p className="text-sm text-muted-foreground">
                 {t("sync.bourso.appValidationHint")}
               </p>
+              {canPair && <p className="text-sm">{t("sync.bourso.browserPair.pushHint")}</p>}
             </div>
             <ArrowsClockwise className="size-4 shrink-0 animate-spin text-muted-foreground" />
           </CardContent>

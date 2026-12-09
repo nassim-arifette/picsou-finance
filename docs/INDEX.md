@@ -105,6 +105,7 @@
 | 2026-12-02 | [Dual-transport MCP (`AUTO`) by default](./decisions/2026-12-02-mcp-auto-dual-transport.md) | Active |
 | 2026-12-03 | [Yomoni assurance-vie sync](./decisions/2026-12-03-yomoni-sync.md) | Proposed |
 | 2026-12-03 | [The transaction hook lives under /mcp, behind the access key](./decisions/2026-12-03-transaction-hook-under-mcp.md) | Active |
+| 2026-12-09 | [BoursoBank proximity checks in a visible local browser](./decisions/2026-12-09-bourso-local-browser.md) | Proposed |
 
 ## Feature notes
 
