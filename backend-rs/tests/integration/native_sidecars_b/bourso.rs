@@ -2062,11 +2062,9 @@ async fn initiate_without_mfa_and_with_app_push_mfa_end_to_end() {
     assert!(state.contains("brsxds_x"));
     assert!(state.contains("__brs_mit"));
 
-    // 2. Login requiring APP_PUSH MFA + poll + complete.
+    // 2. The home page looks signed in, but the dashboard requires app validation.
     let mfa_server = MockServer::start().await;
     let mfa_api = format!("{}/services/api/v1.7", mfa_server.uri());
-    let home_step = Arc::new(AtomicUsize::new(0));
-    let home_step_c = home_step.clone();
 
     Mock::given(method("GET"))
         .and(path("/connexion/"))
@@ -2091,17 +2089,14 @@ async fn initiate_without_mfa_and_with_app_push_mfa_end_to_end() {
         .respond_with(ResponseTemplate::new(302).insert_header("Location", "/securisation"))
         .mount(&mfa_server)
         .await;
-    let mfa_api_c = mfa_api.clone();
     Mock::given(method("GET"))
         .and(path("/"))
-        .respond_with(move |_req: &Request| {
-            if home_step_c.fetch_add(1, Ordering::SeqCst) == 0 {
-                ResponseTemplate::new(200)
-                    .set_body_string(r#"<html><a href="/securisation">Valider</a></html>"#)
-            } else {
-                ResponseTemplate::new(200).set_body_string(home_html(&mfa_api_c))
-            }
-        })
+        .respond_with(ResponseTemplate::new(200).set_body_string(home_html(&mfa_api)))
+        .mount(&mfa_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/dashboard/liste-comptes"))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", "/securisation"))
         .mount(&mfa_server)
         .await;
     Mock::given(method("GET"))
@@ -2184,6 +2179,21 @@ async fn initiate_without_mfa_and_with_app_push_mfa_end_to_end() {
             .contains("mfa-jwt")
     );
     assert_eq!(bourso_mfa.pending_len().await, 0);
+    let error = bourso_mfa
+        .call(
+            Method::POST,
+            "/accounts",
+            Some(json!({ "sessionState": completed["sessionState"] })),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        (
+            StatusCode::PRECONDITION_REQUIRED,
+            "SESSION_EXPIRED".to_owned()
+        )
+    );
 }
 
 #[tokio::test]

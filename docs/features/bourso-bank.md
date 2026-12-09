@@ -179,6 +179,12 @@ to execute. That keeps this sidecar a tenth the size of the Playwright ones.
 
 #### The second factor is app-push only
 
+The home page may look signed in while the account list redirects to
+`/securisation`. During login both sidecars check the account list and start
+the app push on that same-origin redirect. During a sync, the redirect reports
+`SESSION_EXPIRED` before account parsing. If interactive validation is still
+needed, the panel offers reconnection while preserving the previous import.
+
 `GET /securisation/validation` must carry `brs-otp-webtoapp`. The sidecar reads
 `resourceId` and `formState` out of the HTML-escaped
 `data-strong-authentication-payload`, fires

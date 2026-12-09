@@ -207,11 +207,18 @@ impl SyncStrategy for Strategy {
 
     async fn fetch(&self, state: &AppState, job: &SyncJob) -> JobResult<Snapshot> {
         let fetched = match fetch_accounts(state, &job.plain_state).await {
-            Ok(fetched) => fetched,
             Err(e) if code_of(&e) == SidecarErrorCode::SessionExpired => {
-                reauthenticate_and_fetch(state, job).await?
+                reauthenticate_and_fetch(state, job).await
             }
-            Err(e) => return Err(e.into()),
+            result => result.map_err(JobError::from),
+        };
+        let fetched = match fetched {
+            Err(JobError::Sync(ref e))
+                if e.code() == Some(SidecarErrorCode::ActionRequired.as_str()) =>
+            {
+                return Err(expired("BoursoBank requires interactive validation").into());
+            }
+            result => result?,
         };
         Ok(prepare_accounts(state, fetched).await?)
     }
@@ -311,6 +318,13 @@ async fn fetch_accounts(state: &AppState, session_state: &str) -> Result<Fetched
         .await
         .map_err(|e| client.map_call_error(message, e))?;
     if !response.is_success() {
+        // A step-up challenge needs a user present. Keep the existing renewal path
+        // for regular 401 expirations, but never start an unattended push for this.
+        if response.status == http::StatusCode::PRECONDITION_REQUIRED
+            && client.response_code(&response) == Some(SidecarErrorCode::SessionExpired)
+        {
+            return Err(error(SidecarErrorCode::ActionRequired, message));
+        }
         return Err(client.map_status(message, &response, None));
     }
     Ok(match client.decode::<AccountsAnswer>(message, &response)? {

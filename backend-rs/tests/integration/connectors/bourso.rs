@@ -1039,6 +1039,36 @@ async fn an_expired_session_logs_in_again_once_and_keeps_the_fresh_state() {
 }
 
 #[tokio::test]
+async fn a_dashboard_security_challenge_waits_for_interactive_reconnection() {
+    let sidecar = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/accounts"))
+        .and(body_json(json!({ "sessionState": "old-state" })))
+        .respond_with(
+            ResponseTemplate::new(428).set_body_json(json!({ "detail": "SESSION_EXPIRED" })),
+        )
+        .expect(1)
+        .mount(&sidecar)
+        .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_session_with_credentials(&app, member_id).await;
+
+    client.post("/api/bourso/sync").send().await;
+    settle(&app).await;
+
+    let after = status(&client).await;
+    assert_eq!(after["isActive"], false);
+    assert_eq!(after["lastSyncError"], "SESSION_EXPIRED");
+    let calls = sidecar.received_requests().await.unwrap();
+    assert!(
+        calls
+            .iter()
+            .all(|request| request.url.path() != "/initiate")
+    );
+}
+
+#[tokio::test]
 async fn an_expired_session_that_cannot_log_in_unattended_asks_to_reconnect() {
     let without_credentials = MockServer::start().await;
     expired_accounts(&without_credentials).await;
